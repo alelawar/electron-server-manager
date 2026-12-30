@@ -103,11 +103,11 @@ export function parseScriptOutput(result = {}) {
       consumed.add(i)
       const details = [cleanLinePrefix(line)]
 
-      // Sertakan baris hint langsung di bawahnya bila relevan (Path, Check logs, dll)
+      // Sertakan baris hint langsung di bawahnya bila relevan (Path, Hint, Check logs, dll)
       for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) {
         const nextLine = lines[j]
         if (!nextLine || consumed.has(j)) break
-        if (/^(current path|path|check logs|please edit|usage)\s*:/i.test(nextLine)) {
+        if (/^(current path|path|check logs|please edit|usage|hint)\s*:/i.test(nextLine)) {
           details.push(nextLine)
           consumed.add(j)
         } else {

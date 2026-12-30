@@ -1,6 +1,14 @@
 import { useState } from 'react'
 
-function StatusBadge({ status }) {
+function StatusBadge({ status, isUpdating }) {
+  if (isUpdating) {
+    return (
+      <span className="flex items-center gap-1.5 text-xs font-medium text-sky-400 bg-sky-400/10 px-2.5 py-1 rounded-full">
+        <span className="w-1.5 h-1.5 rounded-full bg-sky-400 pulse" />
+        Updating...
+      </span>
+    )
+  }
   if (status === 'running') {
     return (
       <span className="flex items-center gap-1.5 text-xs font-medium text-green-400 bg-green-400/10 px-2.5 py-1 rounded-full">
@@ -25,10 +33,19 @@ function StatusBadge({ status }) {
   )
 }
 
-export default function ServerCard({ server, onCommand, onOpenLogs, onRemove }) {
+export default function ServerCard({
+  server,
+  isUpdating = false,
+  updateFeedback = null,
+  onCommand,
+  onUpdate,
+  onOpenLogs,
+  onRemove,
+}) {
   const [showConfirm, setShowConfirm] = useState(false)
   const isRunning = server.status === 'running'
   const isLoading = server.status === 'loading'
+  const isBusy = isLoading || isUpdating
 
   return (
     <div className="bg-[#161b27] border border-[#1e2535] rounded-xl p-5 hover:border-[#2a3347] transition-all group">
@@ -60,12 +77,22 @@ export default function ServerCard({ server, onCommand, onOpenLogs, onRemove }) 
                 public: {server.publicUrl || 'N/A'}
               </p>
             )}
+            {updateFeedback && (
+              <p
+                className={`text-[11px] mt-1 font-medium ${
+                  updateFeedback.type === 'success' ? 'text-green-400' : 'text-red-400'
+                }`}
+              >
+                {updateFeedback.type === 'success' ? '✓ ' : '✗ '}
+                {updateFeedback.text}
+              </p>
+            )}
           </div>
         </div>
 
         {/* Right: Status + Actions */}
         <div className="flex items-center gap-3 shrink-0">
-          <StatusBadge status={server.status} />
+          <StatusBadge status={server.status} isUpdating={isUpdating} />
 
           {/* Action buttons */}
           <div className="flex items-center gap-1.5">
@@ -73,7 +100,7 @@ export default function ServerCard({ server, onCommand, onOpenLogs, onRemove }) 
             {/* Start / Stop */}
             {!isRunning ? (
               <button
-                disabled={isLoading}
+                disabled={isBusy}
                 onClick={() => onCommand(server, 'start')}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-medium rounded-lg transition-all"
               >
@@ -84,7 +111,7 @@ export default function ServerCard({ server, onCommand, onOpenLogs, onRemove }) 
               </button>
             ) : (
               <button
-                disabled={isLoading}
+                disabled={isBusy}
                 onClick={() => onCommand(server, 'stop')}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-red-400 text-xs font-medium rounded-lg transition-all"
               >
@@ -95,9 +122,48 @@ export default function ServerCard({ server, onCommand, onOpenLogs, onRemove }) 
               </button>
             )}
 
+            {/* Update (git pull + optimize:clear + auto-restart if running) */}
+            <button
+              disabled={isBusy}
+              onClick={() => onUpdate?.(server)}
+              title="Update project (git pull & clear cache)"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#475569] hover:text-sky-400 hover:bg-sky-500/10 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+            >
+              {isUpdating ? (
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="animate-spin text-sky-400"
+                >
+                  <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                </svg>
+              ) : (
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+              )}
+            </button>
+
             {/* Restart */}
             <button
-              disabled={isLoading || !isRunning}
+              disabled={isBusy || !isRunning}
               onClick={() => onCommand(server, 'restart')}
               title="Restart"
               className="w-7 h-7 rounded-lg flex items-center justify-center text-[#475569] hover:text-[#e2e8f0] hover:bg-[#252d3d] disabled:opacity-30 disabled:cursor-not-allowed transition-all"

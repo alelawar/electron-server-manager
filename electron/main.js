@@ -105,6 +105,191 @@ ipcMain.handle('server:command', async (event, { scriptPath, command }) => {
   })
 })
 
+// Update project di WSL (baca PROJECT_PATH dari .sh tanpa mengubah file .sh)
+ipcMain.handle('server:update', async (event, { scriptPath }) => {
+  const timeoutMs = 120000
+
+  const updateBashScript = `
+SCRIPT_PATH="$1"
+
+if [ -z "$SCRIPT_PATH" ] || [ ! -f "$SCRIPT_PATH" ]; then
+  echo "✗ Error: File script tidak ditemukan di WSL!"
+  echo "Path: $SCRIPT_PATH"
+  exit 1
+fi
+
+PROJECT_PATH=$(grep -E '^[[:space:]]*PROJECT_PATH=' "$SCRIPT_PATH" | head -n 1 | sed -E 's/^[[:space:]]*PROJECT_PATH=//; s/[[:space:]]*#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^["'"'"']//; s/["'"'"']$//' | tr -d '\\r')
+PROJECT_PATH="\${PROJECT_PATH/#\\~/$HOME}"
+PROJECT_PATH="\${PROJECT_PATH//\\$HOME/$HOME}"
+
+if [ -z "$PROJECT_PATH" ]; then
+  echo "✗ Error: Variabel PROJECT_PATH tidak ditemukan di dalam script!"
+  echo "Path: $SCRIPT_PATH"
+  exit 1
+fi
+
+if [ ! -d "$PROJECT_PATH" ]; then
+  echo "✗ Error: Direktori project tidak ditemukan!"
+  echo "Path: $PROJECT_PATH"
+  exit 1
+fi
+
+cd "$PROJECT_PATH" || {
+  echo "✗ Error: Tidak dapat masuk ke direktori project!"
+  echo "Path: $PROJECT_PATH"
+  exit 1
+}
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "✗ Error: Git tidak terinstall di WSL!"
+  exit 1
+fi
+
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "✗ Error: Direktori project bukan Git repository!"
+  echo "Path: $PROJECT_PATH"
+  exit 1
+fi
+
+BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
+echo "⚙ Checking repository ($BRANCH) at $PROJECT_PATH..."
+
+DIRTY_FILES=$(git status --porcelain 2>/dev/null)
+if [ -n "$DIRTY_FILES" ]; then
+  echo "✗ Error: Git pull dibatalkan karena ada perubahan lokal yang belum di-commit!"
+  echo "Hint: Jalankan 'git status' atau 'git stash' di WSL terlebih dahulu."
+  echo "$DIRTY_FILES" | head -n 10
+  exit 1
+fi
+
+BEFORE_HEAD=$(git rev-parse --short HEAD 2>/dev/null || echo "")
+
+echo "⚙ Menjalankan git pull --ff-only..."
+GIT_OUTPUT=$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15" git pull --ff-only </dev/null 2>&1)
+GIT_EXIT=$?
+
+if [ $GIT_EXIT -ne 0 ]; then
+  if echo "$GIT_OUTPUT" | grep -qiE "Could not resolve host|unable to access|Connection timed out|Connection refused|Network is unreachable|Temporary failure in name resolution"; then
+    echo "✗ Error: Gagal terhubung ke GitHub (masalah jaringan / DNS WSL)."
+    echo "Hint: Periksa koneksi internet atau konfigurasi DNS di WSL."
+  elif echo "$GIT_OUTPUT" | grep -qiE "Authentication failed|Permission denied \\(publickey\\)|could not read Username|Invalid username or password|Repository not found"; then
+    echo "✗ Error: Autentikasi Git / SSH gagal."
+    echo "Hint: Periksa SSH key atau Git credential/token di WSL."
+  elif echo "$GIT_OUTPUT" | grep -qiE "Not possible to fast-forward|divergent branches|CONFLICT|Your local changes|unmerged files"; then
+    echo "✗ Error: Branch tidak bisa di-pull otomatis (conflict atau branch diverge)."
+    echo "Hint: Selesaikan merge/rebase secara manual di WSL."
+  else
+    echo "✗ Error: Git pull gagal (exit code $GIT_EXIT)."
+  fi
+  echo "$GIT_OUTPUT"
+  exit $GIT_EXIT
+fi
+
+AFTER_HEAD=$(git rev-parse --short HEAD 2>/dev/null || echo "")
+if [ -n "$BEFORE_HEAD" ] && [ "$BEFORE_HEAD" = "$AFTER_HEAD" ]; then
+  echo "✓ Project sudah versi terbaru ($BRANCH @ $AFTER_HEAD)"
+  echo "__UPDATE_STATUS__:up_to_date"
+else
+  echo "✓ Git pull berhasil ($BRANCH: $BEFORE_HEAD -> $AFTER_HEAD)"
+  git log --oneline "$BEFORE_HEAD..$AFTER_HEAD" 2>/dev/null | head -n 10
+  echo "__UPDATE_STATUS__:updated"
+fi
+
+if [ -f "$PROJECT_PATH/artisan" ]; then
+  echo "⚙ Menjalankan php artisan optimize:clear..."
+  CLEAR_OUTPUT=$(php artisan optimize:clear </dev/null 2>&1)
+  CLEAR_EXIT=$?
+  if [ $CLEAR_EXIT -eq 0 ]; then
+    echo "✓ Laravel cache berhasil dibersihkan (php artisan optimize:clear)"
+  else
+    echo "⚠ Warning: php artisan optimize:clear gagal (exit code $CLEAR_EXIT)"
+    echo "$CLEAR_OUTPUT"
+  fi
+else
+  echo "⚠ Warning: File artisan tidak ditemukan, skip optimize:clear."
+fi
+
+exit 0
+`
+
+  return new Promise((resolve) => {
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+
+    const proc = spawn(
+      'wsl.exe',
+      ['--exec', 'bash', '-ic', updateBashScript, 'bash', String(scriptPath || '')],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      }
+    )
+
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeoutTimer)
+      resolve(result)
+    }
+
+    const buildResult = (code) => {
+      const updated = /__UPDATE_STATUS__:updated/.test(stdout)
+      const upToDate = /__UPDATE_STATUS__:up_to_date/.test(stdout)
+      const cleanStdout = stdout
+        .replace(/^__UPDATE_STATUS__:(?:updated|up_to_date)\r?\n?/gm, '')
+        .trimEnd()
+      const cleanStderr = stderr.trimEnd()
+      const output =
+        cleanStdout && cleanStderr
+          ? `${cleanStdout}\n${cleanStderr}`
+          : cleanStdout || cleanStderr || ''
+
+      return {
+        success: code === 0,
+        exitCode: code,
+        stderr,
+        output,
+        updated,
+        upToDate,
+      }
+    }
+
+    const timeoutTimer = setTimeout(() => {
+      proc.kill()
+      const res = buildResult(null)
+      finish({
+        ...res,
+        success: false,
+        output: `${res.output ? res.output + '\n' : ''}Command 'update' timed out after ${timeoutMs / 1000}s`,
+      })
+    }, timeoutMs)
+
+    proc.stdout.on('data', (data) => {
+      stdout += data.toString()
+    })
+
+    proc.stderr.on('data', (data) => {
+      stderr += data.toString()
+    })
+
+    proc.on('error', (err) => {
+      finish({
+        success: false,
+        exitCode: null,
+        stderr: err.message,
+        output: err.message,
+        updated: false,
+        upToDate: false,
+      })
+    })
+
+    proc.on('close', (code) => {
+      finish(buildResult(code))
+    })
+  })
+})
+
 // Jalankan netsh portproxy sebagai Administrator (dengan validasi ketat)
 ipcMain.handle('system:run-port-forward-admin', async (event, { command }) => {
   if (typeof command !== 'string') {

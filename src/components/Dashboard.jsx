@@ -1,6 +1,15 @@
 import ServerCard from './ServerCard.jsx'
 
-export default function Dashboard({ servers, onCommand, onOpenLogs, onRemove, onAddServer }) {
+export default function Dashboard({
+  servers,
+  updatingIds = {},
+  updateFeedback = {},
+  onCommand,
+  onUpdate,
+  onOpenLogs,
+  onRemove,
+  onAddServer,
+}) {
   const running = servers.filter(s => s.status === 'running').length
   const stopped = servers.filter(s => s.status === 'stopped').length
 
@@ -54,7 +63,10 @@ export default function Dashboard({ servers, onCommand, onOpenLogs, onRemove, on
               >
                 <ServerCard
                   server={server}
+                  isUpdating={Boolean(updatingIds[server.id])}
+                  updateFeedback={updateFeedback[server.id] || null}
                   onCommand={onCommand}
+                  onUpdate={onUpdate}
                   onOpenLogs={onOpenLogs}
                   onRemove={onRemove}
                 />

@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('electronAPI', {
   runCommand: (scriptPath, command) =>
     ipcRenderer.invoke('server:command', { scriptPath, command }),
+  updateServer: (scriptPath) =>
+    ipcRenderer.invoke('server:update', { scriptPath }),
   runPortForwardAdmin: (command) =>
     ipcRenderer.invoke('system:run-port-forward-admin', { command }),
   streamLogs: (scriptPath) =>
