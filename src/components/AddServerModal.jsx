@@ -17,6 +17,7 @@ export default function AddServerModal({ onAdd, onClose }) {
     onAdd({
       name: form.name.trim(),
       scriptPath: form.scriptPath.trim(),
+      publicUrl: form.publicUrl.trim(),
       port: Number(form.port),
     })
   }

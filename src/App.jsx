@@ -27,9 +27,11 @@ export default function App() {
     }
   });
   const [activeView, setActiveView] = useState("dashboard"); // 'dashboard' | 'logs'
-  const [activeServer, setActiveServer] = useState(null);
+  const [activeServerId, setActiveServerId] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [logs, setLogs] = useState({}); // { [serverId]: string[] }
+
+  const activeServer = servers.find((s) => s.id === activeServerId) || null;
 
   useEffect(() => {
     localStorage.setItem("servers", JSON.stringify(servers));
@@ -76,8 +78,8 @@ export default function App() {
 
   const removeServer = (id) => {
     setServers((prev) => prev.filter((s) => s.id !== id));
-    if (activeServer?.id === id) {
-      setActiveServer(null);
+    if (activeServerId === id) {
+      setActiveServerId(null);
       setActiveView("dashboard");
     }
   };
@@ -90,8 +92,15 @@ export default function App() {
   };
 
   const openLogs = (server) => {
-    setActiveServer(server);
+    setActiveServerId(server.id);
     setActiveView("logs");
+  };
+
+  const handleNavigate = (view) => {
+    setActiveView(view);
+    if (view === "dashboard") {
+      setActiveServerId(null);
+    }
   };
 
   const handleCommand = async (server, command) => {
@@ -138,11 +147,8 @@ export default function App() {
           servers={servers}
           activeView={activeView}
           activeServer={activeServer}
-          onNavigate={setActiveView}
-          onSelectServer={(server) => {
-            setActiveServer(server);
-            setActiveView("logs");
-          }}
+          onNavigate={handleNavigate}
+          onSelectServer={openLogs}
           onAddServer={() => setShowAddModal(true)}
         />
 
@@ -163,7 +169,7 @@ export default function App() {
               onClear={() =>
                 setLogs((prev) => ({ ...prev, [activeServer.id]: [] }))
               }
-              onBack={() => setActiveView("dashboard")}
+              onBack={() => handleNavigate("dashboard")}
             />
           )}
         </main>
