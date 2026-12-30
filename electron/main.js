@@ -38,9 +38,11 @@ ipcMain.handle('server:command', async (event, { scriptPath, command }) => {
     let settled = false
     let exitGraceTimer = null
 
+    const safeScriptPath = String(scriptPath || '').replace(/'/g, `'\\''`)
+
     const proc = spawn(
       'wsl.exe',
-      ['bash', '-ic', 'bash "$1" "$2" </dev/null', '_', scriptPath, command],
+      ['--exec', 'bash', '-ic', `bash '${safeScriptPath}' ${command} </dev/null`],
       {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
@@ -55,11 +57,20 @@ ipcMain.handle('server:command', async (event, { scriptPath, command }) => {
       resolve(result)
     }
 
+    const buildOutput = () => {
+      const cleanStdout = stdout.trimEnd()
+      const cleanStderr = stderr.trimEnd()
+      if (cleanStdout && cleanStderr) return `${cleanStdout}\n${cleanStderr}`
+      return cleanStdout || cleanStderr || ''
+    }
+
     const timeoutTimer = setTimeout(() => {
       proc.kill()
-      const output = stdout || stderr
+      const output = buildOutput()
       finish({
         success: false,
+        exitCode: null,
+        stderr,
         output: `${output ? output + '\n' : ''}Command '${command}' timed out after ${timeoutMs / 1000}s`,
       })
     }, timeoutMs)
@@ -73,7 +84,7 @@ ipcMain.handle('server:command', async (event, { scriptPath, command }) => {
     })
 
     proc.on('error', (err) => {
-      finish({ success: false, output: err.message })
+      finish({ success: false, exitCode: null, stderr: err.message, output: err.message })
     })
 
     // Jika script sudah exit tapi background process masih menahan pipe terbuka,
@@ -83,13 +94,83 @@ ipcMain.handle('server:command', async (event, { scriptPath, command }) => {
         exitGraceTimer = setTimeout(() => {
           proc.stdout?.destroy()
           proc.stderr?.destroy()
-          finish({ success: code === 0, output: stdout || stderr || '' })
+          finish({ success: code === 0, exitCode: code, stderr, output: buildOutput() })
         }, 500)
       }
     })
 
     proc.on('close', (code) => {
-      finish({ success: code === 0, output: stdout || stderr || '' })
+      finish({ success: code === 0, exitCode: code, stderr, output: buildOutput() })
+    })
+  })
+})
+
+// Jalankan netsh portproxy sebagai Administrator (dengan validasi ketat)
+ipcMain.handle('system:run-port-forward-admin', async (event, { command }) => {
+  if (typeof command !== 'string') {
+    return { success: false, message: 'Command tidak valid.' }
+  }
+
+  const trimmed = command.trim()
+  const match = trimmed.match(
+    /^netsh\s+interface\s+portproxy\s+(add|delete)\s+v4tov4\s+listenport=(\d+)\s+listenaddress=([\d.]+)(?:\s+connectport=(\d+)\s+connectaddress=([\d.]+))?$/i
+  )
+
+  if (!match) {
+    return {
+      success: false,
+      message: 'Format command tidak diizinkan untuk Run as Admin (hanya mendukung netsh interface portproxy).',
+    }
+  }
+
+  const [, action, listenPort, listenAddress, connectPort, connectAddress] = match
+  const netshArgs = [
+    'interface',
+    'portproxy',
+    action.toLowerCase(),
+    'v4tov4',
+    `listenport=${listenPort}`,
+    `listenaddress=${listenAddress}`,
+  ]
+
+  if (action.toLowerCase() === 'add') {
+    if (!connectPort || !connectAddress) {
+      return { success: false, message: 'Parameter connectport/connectaddress tidak lengkap.' }
+    }
+    netshArgs.push(`connectport=${connectPort}`, `connectaddress=${connectAddress}`)
+  }
+
+  const psArgList = netshArgs.map((a) => `'${a}'`).join(',')
+  const psScript = `try { $p = Start-Process -FilePath 'netsh.exe' -ArgumentList ${psArgList} -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode } catch { Write-Error $_.Exception.Message; exit 1 }`
+
+  return new Promise((resolve) => {
+    let stderr = ''
+    const proc = spawn('powershell.exe', ['-NoProfile', '-Command', psScript], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+
+    proc.stderr.on('data', (data) => {
+      stderr += data.toString()
+    })
+
+    proc.on('error', (err) => {
+      resolve({ success: false, message: err.message })
+    })
+
+    proc.on('close', (code) => {
+      if (code === 0) {
+        resolve({ success: true, message: 'Port forwarding berhasil dikonfigurasi sebagai Administrator.' })
+      } else {
+        const cleanErr = stderr.trim()
+        const isCanceled = /canceled|cancelled|dibatalkan/i.test(cleanErr)
+        resolve({
+          success: false,
+          message: isCanceled
+            ? 'Permintaan akses Administrator (UAC) dibatalkan.'
+            : cleanErr || `Gagal menjalankan command (exit code ${code}).`,
+        })
+      }
     })
   })
 })

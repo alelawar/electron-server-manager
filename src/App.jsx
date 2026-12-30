@@ -3,7 +3,9 @@ import Sidebar from "./components/Sidebar.jsx";
 import Dashboard from "./components/Dashboard.jsx";
 import LogViewer from "./components/LogViewer.jsx";
 import AddServerModal from "./components/AddServerModal.jsx";
+import ErrorLogModal from "./components/ErrorLogModal.jsx";
 import Titlebar from "./components/Titlebar.jsx";
+import { parseScriptOutput } from "./utils/parseScriptOutput.js";
 
 // Mock data — nanti diganti dari config.json via electronAPI
 const INITIAL_SERVERS = [
@@ -29,6 +31,7 @@ export default function App() {
   const [activeView, setActiveView] = useState("dashboard"); // 'dashboard' | 'logs'
   const [activeServerId, setActiveServerId] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [errorModal, setErrorModal] = useState(null);
   const [logs, setLogs] = useState({}); // { [serverId]: string[] }
 
   const activeServer = servers.find((s) => s.id === activeServerId) || null;
@@ -103,6 +106,26 @@ export default function App() {
     }
   };
 
+  const handleRunAdminCommand = async (server, command) => {
+    appendLog(server.id, `\n▶ Running as Admin: ${command}\n`);
+    if (window.electronAPI?.runPortForwardAdmin) {
+      const res = await window.electronAPI.runPortForwardAdmin(command);
+      appendLog(
+        server.id,
+        res.success ? `✓ ${res.message}\n` : `✗ ${res.message}\n`,
+      );
+      return res;
+    }
+    // Dev fallback (browser)
+    await new Promise((r) => setTimeout(r, 800));
+    const mockRes = {
+      success: true,
+      message: "[mock] Port forwarding dijalankan sebagai Administrator.",
+    };
+    appendLog(server.id, `✓ ${mockRes.message}\n`);
+    return mockRes;
+  };
+
   const handleCommand = async (server, command) => {
     updateServerStatus(server.id, "loading");
 
@@ -121,6 +144,11 @@ export default function App() {
         if (command === "stop") updateServerStatus(server.id, "stopped");
         if (command === "restart")
           updateServerStatus(server.id, result.success ? "running" : "stopped");
+
+        const parsed = parseScriptOutput(result);
+        if (parsed.hasIssue) {
+          setErrorModal({ server, command, ...parsed });
+        }
       } else {
         // Dev fallback (browser)
         await new Promise((r) => setTimeout(r, 1200));
@@ -135,6 +163,14 @@ export default function App() {
     } catch (err) {
       appendLog(server.id, `Error: ${err.message}\n`);
       updateServerStatus(server.id, "stopped");
+      const parsed = parseScriptOutput({
+        success: false,
+        output: `Error: ${err.message}`,
+        stderr: err.message,
+      });
+      if (parsed.hasIssue) {
+        setErrorModal({ server, command, ...parsed });
+      }
     }
   };
 
@@ -179,6 +215,15 @@ export default function App() {
         <AddServerModal
           onAdd={addServer}
           onClose={() => setShowAddModal(false)}
+        />
+      )}
+
+      {errorModal && (
+        <ErrorLogModal
+          data={errorModal}
+          onClose={() => setErrorModal(null)}
+          onOpenLogs={openLogs}
+          onRunAdminCommand={handleRunAdminCommand}
         />
       )}
     </div>

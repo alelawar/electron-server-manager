@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { stripAnsi } from '../utils/parseScriptOutput.js'
 
 function colorizeLog(line) {
   // Simple ANSI-ish coloring based on content
@@ -18,12 +19,6 @@ function colorizeLog(line) {
     return 'text-purple-400'
   }
   return 'text-[#94a3b8]'
-}
-
-function stripAnsi(str) {
-  return str.replace(/\x1B\[[0-9;]*[mGKHF]/g, '')
-    .replace(/\u001b\[[0-9;]*[mGKHF]/g, '')
-    .replace(/\[[\d;]*m/g, '') // fallback
 }
 
 export default function LogViewer({ server, logs, onClear, onBack }) {
